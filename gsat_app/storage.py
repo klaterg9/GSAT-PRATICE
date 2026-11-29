@@ -364,6 +364,16 @@ def import_exam(src: Path) -> dict:
 
 MODE_LABELS = {"full": "실전(전 영역)", "section": "영역 연습", "retry": "오답 다시 풀기"}
 MODE_SHORT = {"full": "실전", "section": "영역", "retry": "오답"}
+TIMING_LABELS = {"overtime": "시간 초과 허용", "none": "시간 제한 없음"}  # strict(기본)는 표시 안 함
+
+
+def mode_label(result: dict, short: bool = False) -> str:
+    """응시 방식 이름 (예: '영역 연습 · 시간 제한 없음')"""
+    base = (MODE_SHORT if short else MODE_LABELS).get(result.get("mode"), "영역" if short else "영역 연습")
+    t = TIMING_LABELS.get(result.get("timing"))
+    if not t:
+        return base
+    return f"{base}({'초과' if result['timing'] == 'overtime' else '무제한'})" if short else f"{base} · {t}"
 
 
 def result_section(section: dict, rs: dict) -> dict:

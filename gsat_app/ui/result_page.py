@@ -118,7 +118,7 @@ class ResultPage(QWidget):
     def show_result(self, exam: dict, result: dict):
         self.result = result
         self.title.setText(f"결과 — {exam['name']}")
-        self.subtitle.setText(f"{result['date'].replace('T', ' ')}  ·  {storage.MODE_LABELS.get(result['mode'], '영역 연습')}")
+        self.subtitle.setText(f"{result['date'].replace('T', ' ')}  ·  {storage.mode_label(result)}")
         sections = {s["key"]: s for s in exam["sections"]}
         stats = storage.retry_stats(exam["id"], exam)
 
@@ -126,6 +126,7 @@ class ResultPage(QWidget):
         self.detail.setRowCount(0)
         self._rows = []
         tot = {"correct": 0, "wrong": 0, "blank": 0}
+        in_time_correct, any_over = 0, False
         for rs in result["sections"]:
             s = sections.get(rs["key"])
             if not s:
@@ -134,10 +135,17 @@ class ResultPage(QWidget):
             sc = storage.score_section(s, rs["answers"])
             for k in tot:
                 tot[k] += sc[k]
+            in_time = rs.get("in_time")  # 시간 초과 허용: 시간이 끝난 순간의 답 (없으면 시간 안에 제출)
+            c_in = storage.score_section(s, in_time)["correct"] if in_time is not None else sc["correct"]
+            in_time_correct += c_in
+            any_over = any_over or in_time is not None
+            used = f"{fmt_time(rs['elapsed'])} / {fmt_time(rs['limit']) if rs['limit'] else '제한 없음'}"
+            if rs["limit"] and rs["elapsed"] > rs["limit"]:
+                used += f"  (+{fmt_time(rs['elapsed'] - rs['limit'])})"
             r = self.summary.rowCount()
             self.summary.insertRow(r)
-            vals = [s["name"], sc["correct"], sc["wrong"], sc["blank"], f"{sc['rate']:.1f}%",
-                    storage.fmt_rate(sc["attempted_rate"]), f"{fmt_time(rs['elapsed'])} / {fmt_time(rs['limit']) if rs['limit'] else '제한 없음'}"]
+            vals = [s["name"], f"{sc['correct']}  (시간 내 {c_in})" if in_time is not None else sc["correct"],
+                    sc["wrong"], sc["blank"], f"{sc['rate']:.1f}%", storage.fmt_rate(sc["attempted_rate"]), used]
             for c, v in enumerate(vals):
                 item = QTableWidgetItem(str(v))
                 item.setTextAlignment(Qt.AlignCenter)
@@ -154,6 +162,8 @@ class ResultPage(QWidget):
                     mark, color = "O", OK
                 else:
                     mark, color = "X", BAD
+                if in_time is not None and in_time.get(num) != mine:
+                    mark += " · 시간 후"  # 제한 시간이 끝난 뒤에 고르거나 바꾼 답
                 r = self.detail.rowCount()
                 self.detail.insertRow(r)
                 vals = [s["name"], q["number"], circled(mine) if mine else "-", circled(key) if key else "-",
@@ -172,10 +182,14 @@ class ResultPage(QWidget):
         elapsed = sum(s["elapsed"] for s in result["sections"])
         limit = sum(s["limit"] for s in result["sections"])
         rate = tot["correct"] / graded * 100 if graded else 0.0
-        vals = [(f"{tot['correct']} / {graded}", f"틀림 {tot['wrong']} · 미응답 {tot['blank']}"),
+        over = sum(max(0, s["elapsed"] - s["limit"]) for s in result["sections"] if s["limit"])
+        time_note = (f"제한 {fmt_time(limit)}" + (f" · {fmt_time(over)} 초과" if over else "")) if limit else "시간 제한 없음"
+        vals = [(f"{tot['correct']} / {graded}",
+                 f"시간 내 {in_time_correct}개 맞음 · 틀림 {tot['wrong']} · 미응답 {tot['blank']}" if any_over
+                 else f"틀림 {tot['wrong']} · 미응답 {tot['blank']}"),
                 (f"{rate:.1f}%", "안 푼 문제도 틀린 것으로 계산"),
                 (storage.fmt_rate(tot["correct"] / attempted * 100 if attempted else None), f"{attempted}문항 응답"),
-                (fmt_time(elapsed), f"제한 {fmt_time(limit)}" if limit else "시간 제한 없음")]
+                (fmt_time(elapsed), time_note)]
         for (val, note), (v, n) in zip(self.cards, vals):
             val.setText(v)
             note.setText(n)
@@ -183,7 +197,7 @@ class ResultPage(QWidget):
         if len(result["sections"]) > 1:
             r = self.summary.rowCount()
             self.summary.insertRow(r)
-            vals = ["합계", tot["correct"], tot["wrong"], tot["blank"],
+            vals = ["합계", f"{tot['correct']}  (시간 내 {in_time_correct})" if any_over else tot["correct"], tot["wrong"], tot["blank"],
                     f"{(tot['correct'] / graded * 100) if graded else 0:.1f}%",
                     storage.fmt_rate(tot["correct"] / attempted * 100 if attempted else None),
                     fmt_time(sum(s["elapsed"] for s in result["sections"]))]

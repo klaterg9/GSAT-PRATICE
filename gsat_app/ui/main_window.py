@@ -17,6 +17,7 @@ from .common import ACCENT
 from .create_dialog import CreateDialog
 from .random_dialog import RandomDialog
 from .retry_dialog import RetryPickDialog
+from .start_dialog import StartDialog
 from .exam_page import ExamPage
 from ..pages import PdfPages
 from .region_editor import RegionEditor, has_regions, max_page_used, sections_from_exam
@@ -62,7 +63,7 @@ class HomePage(QWidget):
         buttons = [
             (None, "응시"),
             ("실전 응시 (전 영역)", lambda: self.win.take_exam(full=True), "primary"),
-            ("영역 선택 응시", lambda: self.win.take_exam(full=False)),
+            ("영역별 풀기 (수리만 등)", lambda: self.win.take_exam(full=False)),
             ("랜덤 모의고사 만들기", self.win.create_random),
             ("응시 기록", self.win.show_history),
             (None, "편집"),
@@ -265,7 +266,7 @@ class HistoryDialog(QDialog):
                 if x["key"] in sec:
                     sc = storage.score_section(storage.result_section(sec[x["key"]], x), x["answers"])
                     scores.append(f"{x['name'][:2]} {sc['correct']}/{sc['total']}")
-            for c, v in enumerate([res["date"].replace("T", " "), storage.MODE_SHORT.get(res["mode"], "영역"),
+            for c, v in enumerate([res["date"].replace("T", " "), storage.mode_label(res, short=True),
                                    "  ".join(scores)]):
                 table.setItem(r, c, QTableWidgetItem(v))
         table.cellDoubleClicked.connect(lambda r, _c: self._pick(r))
@@ -503,18 +504,14 @@ class MainWindow(QMainWindow):
         exam = self._selected_exam()
         if not exam:
             return
-        keys = [s["key"] for s in exam["sections"] if s["questions"]]
-        if not full:
-            names = [s["name"] for s in exam["sections"] if s["questions"]]
-            name, ok = QInputDialog.getItem(self, "영역 선택", "응시할 영역", names, 0, False)
-            if not ok:
-                return
-            keys = [s["key"] for s in exam["sections"] if s["name"] == name]
-        if not keys:
+        if not any(s["questions"] for s in exam["sections"]):
             QMessageBox.information(self, "안내", "문항이 없습니다.")
             return
+        dlg = StartDialog(exam, full, self)
+        if dlg.exec() != QDialog.Accepted or not dlg.keys:
+            return
         self.current_exam = exam
-        self.exam_page.start_exam(exam, keys)
+        self.exam_page.start_exam(exam, dlg.keys, timing=dlg.timing)
         self.stack.setCurrentWidget(self.exam_page)
 
     def show_history(self):

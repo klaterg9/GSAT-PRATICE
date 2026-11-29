@@ -176,8 +176,7 @@ class ExamPage(QWidget):
         self.intro_info = QLabel()
         self.intro_info.setAlignment(Qt.AlignCenter)
         self.intro_info.setStyleSheet("font-size: 16px; color: #555;")
-        tip = QLabel("숫자키 1~5: 답 선택   ·   ← / → : 이전 / 다음 문항\n"
-                     "영역을 제출하거나 시간이 끝나면 이전 영역으로 돌아갈 수 없습니다.")
+        tip = self.intro_tip = QLabel()
         tip.setAlignment(Qt.AlignCenter)
         tip.setObjectName("muted")
         start = QPushButton("시작하기")
@@ -240,10 +239,12 @@ class ExamPage(QWidget):
 
     # ------------------------------------------------------------ 응시
     def start_exam(self, exam: dict, section_keys: list[str], only: dict[str, list[int]] | None = None,
-                   base: str | None = None):
-        """only: {영역키: [문항 번호]} 를 주면 그 문항만 시간 제한 없이 푼다 (틀린 문제 다시 풀기)."""
+                   base: str | None = None, timing: str = "strict"):
+        """only: {영역키: [문항 번호]} 를 주면 그 문항만 시간 제한 없이 푼다 (틀린 문제 다시 풀기).
+        timing: strict(시간 끝나면 자동 제출) / overtime(시간이 지나도 계속) / none(제한 없음, 시간만 잼)"""
         self.exam = exam
         self.review = False
+        self.timing = "none" if only is not None else timing
         self.base = base  # 오답 다시 풀기: 기준이 된 원래 응시 기록 파일
         self.stats = storage.retry_stats(exam["id"], exam) if only is not None else {}
         self.exam_path = storage.exam_dir(exam["id"])
@@ -256,10 +257,13 @@ class ExamPage(QWidget):
                 if qs:
                     picked.append({**s, "questions": qs, "minutes": 0})  # 0 = 시간 제한 없음
             sections = picked
+        elif self.timing == "none":
+            sections = [{**s, "minutes": 0} for s in sections]
         self.sections = sections
         self.answers = {s["key"]: {} for s in self.sections}
         self.times = {s["key"]: {} for s in self.sections}
         self.elapsed: dict[str, float] = {}
+        self.in_time: dict[str, dict] = {}  # 시간 초과 허용: 시간이 끝난 순간의 답안 (영역키 -> 답)
         if only is not None:
             self.mode = "retry"
         else:
@@ -275,7 +279,16 @@ class ExamPage(QWidget):
         self.count_label.setText(f"영역 {self.sec_i + 1} / {len(self.sections)}")
         self.timer_label.setText("")
         self.intro_title.setText(s["name"] + ("  ·  오답 다시 풀기" if self.mode == "retry" else ""))
-        self.intro_info.setText(f"{len(s['questions'])}문항  ·  " + (f"{s['minutes']}분" if s["minutes"] else "시간 제한 없음"))
+        if not s["minutes"]:
+            t = "시간 제한 없음 (걸린 시간만 측정)"
+        elif self.timing == "overtime":
+            t = f"{s['minutes']}분  (시간이 지나도 계속 풀 수 있음)"
+        else:
+            t = f"{s['minutes']}분"
+        self.intro_info.setText(f"{len(s['questions'])}문항  ·  {t}")
+        self.intro_tip.setText("숫자키 1~5: 답 선택   ·   ← / → : 이전 / 다음 문항\n" + (
+            "영역을 제출하거나 시간이 끝나면 이전 영역으로 돌아갈 수 없습니다." if self.timing == "strict" and s["minutes"]
+            else "영역을 제출하면 이전 영역으로 돌아갈 수 없습니다."))
         self.submit_btn.setEnabled(False)
         self.stack.setCurrentIndex(0)
 
@@ -304,6 +317,16 @@ class ExamPage(QWidget):
             self.timer_label.setStyleSheet("font-size: 22px; font-weight: bold; background: transparent; color:#1d1d1f;")
             return
         remain = self.limit - self.section_clock.elapsed() / 1000
+        key = self._section()["key"]
+        if remain <= 0 and self.timing == "overtime":
+            self.timer_label.setText(f"⏱ 시간 종료  +{fmt_time(-remain)} 초과")
+            self.timer_label.setStyleSheet(f"font-size: 22px; font-weight: bold; background: transparent; color: {BAD};")
+            if key not in self.in_time:
+                self.in_time[key] = dict(self.answers[key])  # 시간 안에 고른 답 (먼저 기록해서 중복 안내 방지)
+                QMessageBox.information(
+                    self, "시간 종료", f"{self._section()['name']} 제한 시간이 끝났습니다.\n"
+                    "계속 풀 수 있습니다. 결과에는 초과 시간과 '시간 안에 맞힌 수'가 따로 표시됩니다.")
+            return
         self.timer_label.setText(f"⏱ {fmt_time(remain)}")
         self.timer_label.setStyleSheet(
             f"font-size: 22px; font-weight: bold; background: transparent; color: {BAD if remain <= 60 else '#1d1d1f'};")
@@ -396,7 +419,10 @@ class ExamPage(QWidget):
         self._record_time()
         s = self._section()
         spent = self.section_clock.elapsed() / 1000
-        self.elapsed[s["key"]] = spent if self.limit is None else min(self.limit, spent)
+        over = self.limit is None or self.timing == "overtime"  # 시간 초과 허용이면 실제 걸린 시간 그대로
+        self.elapsed[s["key"]] = spent if over else min(self.limit, spent)
+        if self.timing == "overtime" and self.limit and spent >= self.limit:
+            self.in_time.setdefault(s["key"], dict(self.answers[s["key"]]))
         if timeout:
             QMessageBox.information(self, "시간 종료", f"{s['name']} 시간이 끝났습니다.")
         self.sec_i += 1
@@ -406,10 +432,12 @@ class ExamPage(QWidget):
         result = {
             "exam_id": self.exam["id"], "exam_name": self.exam["name"],
             "date": datetime.now().isoformat(timespec="seconds"), "mode": self.mode,
+            **({"timing": self.timing} if self.timing != "strict" and self.mode != "retry" else {}),
             **({"base": self.base} if self.mode == "retry" and self.base else {}),
             "sections": [{"key": s["key"], "name": s["name"], "answers": self.answers[s["key"]],
                           "times": {k: round(v, 1) for k, v in self.times[s["key"]].items()},
                           "elapsed": round(self.elapsed.get(s["key"], 0), 1), "limit": s["minutes"] * 60,
+                          **({"in_time": self.in_time[s["key"]]} if s["key"] in self.in_time else {}),
                           **({"numbers": [q["number"] for q in s["questions"]]} if self.mode == "retry" else {})}
                          for s in self.sections],
         }
