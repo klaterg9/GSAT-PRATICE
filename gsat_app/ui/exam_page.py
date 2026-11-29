@@ -72,8 +72,11 @@ class OmrPanel(QScrollArea):
             mine = answers.get(str(q["number"]))
             key = q.get("answer")
             cur = r == current
+            blank = show_answer and key is not None and mine is None  # 해설: 미응답도 오답처럼 빨갛게
             if cur:
                 nb = f"background:{ACCENT}; color:white; border:none; font-weight:bold;"
+            elif blank:
+                nb = f"background:{BAD}; color:white; border:none; font-weight:bold;"
             elif not on:
                 nb = "background:transparent; color:#c3c6cc; border:1px solid #eceef1;"
             elif mine is not None and not show_answer:
