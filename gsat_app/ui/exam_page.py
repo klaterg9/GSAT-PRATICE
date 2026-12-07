@@ -25,15 +25,14 @@ class OmrPanel(QScrollArea):
     def __init__(self):
         super().__init__()
         self.setWidgetResizable(True)
-        self.setFixedWidth(215)
         self.setObjectName("omr")
-        self.setStyleSheet("QScrollArea#omr { border: none; border-left: 1px solid #e5e7eb; background: #fafbfc; }"
+        self.setStyleSheet("QScrollArea#omr { border: none; background: #fafbfc; }"
                            " QScrollArea#omr > QWidget > QWidget { background: #fafbfc; }")
         self.inner = QWidget()
         self.grid = QGridLayout(self.inner)
-        self.grid.setContentsMargins(10, 10, 10, 10)
-        self.grid.setHorizontalSpacing(3)
-        self.grid.setVerticalSpacing(4)
+        self.grid.setContentsMargins(14, 12, 14, 12)
+        self.grid.setHorizontalSpacing(5)
+        self.grid.setVerticalSpacing(7)
         self.setWidget(self.inner)
         self.num_buttons: list[QPushButton] = []
         self.bubbles: list[list[QPushButton]] = []
@@ -47,14 +46,14 @@ class OmrPanel(QScrollArea):
         self.num_buttons, self.bubbles = [], []
         for r, q in enumerate(questions):
             nb = QPushButton(str(q["number"]))
-            nb.setFixedSize(38, 24)
+            nb.setFixedSize(46, 32)
             nb.clicked.connect(lambda _=False, r=r: self.jump.emit(r))
             self.grid.addWidget(nb, r, 0)
             self.num_buttons.append(nb)
             row = []
             for i in range(1, (q.get("num_choices") or 5) + 1):
                 b = QPushButton(str(i))
-                b.setFixedSize(26, 24)
+                b.setFixedSize(34, 32)
                 b.clicked.connect(lambda _=False, r=r, i=i: self.mark.emit(r, i))
                 self.grid.addWidget(b, r, i)
                 row.append(b)
@@ -83,7 +82,7 @@ class OmrPanel(QScrollArea):
                 nb = "background:#e8effd; color:#2456c4; border:1px solid #c9d8f8; font-weight:bold;"
             else:
                 nb = "background:white;"
-            self.num_buttons[r].setStyleSheet("padding:0; font-size:12px; border-radius:6px;" + nb)
+            self.num_buttons[r].setStyleSheet("padding:0; font-size:14px; border-radius:7px;" + nb)
             for i, b in enumerate(self.bubbles[r], start=1):
                 color = None
                 if show_answer and key is not None:
@@ -99,7 +98,7 @@ class OmrPanel(QScrollArea):
                     look = f"background:{color}; color:white; border:none; font-weight:bold;"
                 else:
                     look = "background:white; color:#7a7f87;" if on else "background:white; color:#d0d3d8;"
-                b.setStyleSheet("padding:0; border-radius:12px; font-size:11px;" + look)
+                b.setStyleSheet("padding:0; border-radius:16px; font-size:13px;" + look)
         if 0 <= current < len(self.num_buttons):
             self.ensureWidgetVisible(self.num_buttons[current], 0, 60)
 
@@ -114,14 +113,19 @@ class ExamPage(QWidget):
         self.review = False
         self._q_i = self.r_i = 0
 
-        root = QVBoxLayout(self)
+        root = QHBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
+        left_col = QWidget()
+        col = QVBoxLayout(left_col)
+        col.setContentsMargins(0, 0, 0, 0)
+        col.setSpacing(0)
+        root.addWidget(left_col, 1)
 
         bar = QFrame()
         bar.setObjectName("topbar")
         # QLabel 도 QFrame 이라 '#topbar' 로 한정하지 않으면 모든 글자에 밑줄이 생긴다
-        bar.setStyleSheet("QFrame#topbar { background: #f7f8fa; border: none; border-bottom: 1px solid #e5e7eb; }"
+        bar.setStyleSheet("QFrame#topbar { background: #f7f8fa; border: none; border-bottom: 1px solid #d5d9e0; }"
                           " QFrame#topbar QLabel { background: transparent; }")
         bl = QHBoxLayout(bar)
         bl.setContentsMargins(18, 10, 18, 10)
@@ -136,11 +140,18 @@ class ExamPage(QWidget):
         self.submit_btn = QPushButton("영역 제출")
         self.submit_btn.setObjectName("primary")
         self.submit_btn.clicked.connect(self._submit_clicked)
-        bl.addWidget(self.section_label)
-        bl.addSpacing(16)
-        bl.addWidget(self.count_label)
-        bl.addStretch()
+        # 헤더는 왼쪽(문제) 영역에만: 남은 시간 · 영역 이름 · 진행
         bl.addWidget(self.timer_label)
+        bl.addSpacing(20)
+        bl.addWidget(self.section_label)
+        bl.addSpacing(12)
+        bl.addWidget(self.count_label)
+        bl.addSpacing(12)
+        self.notice_label = QLabel()
+        self.notice_label.setStyleSheet(f"color:white; background:{BAD}; border-radius:10px; padding:3px 12px;"
+                                        " font-weight:bold;")
+        self.notice_label.hide()
+        bl.addWidget(self.notice_label)
         bl.addStretch()
         # 문제 크기 조절 (Ctrl+휠로도 가능, 다음 실행에도 유지)
         self.zoom_label = QLabel()
@@ -164,10 +175,10 @@ class ExamPage(QWidget):
         bl.addSpacing(16)
         bl.addWidget(self.quit_btn)
         bl.addWidget(self.submit_btn)
-        root.addWidget(bar)
+        col.addWidget(bar)
 
         self.stack = QStackedWidget()
-        root.addWidget(self.stack, 1)
+        col.addWidget(self.stack, 1)
 
         # 영역 시작 안내
         self.intro = QWidget()
@@ -197,33 +208,55 @@ class ExamPage(QWidget):
 
         # 문제 풀이
         work = QWidget()
-        wl = QHBoxLayout(work)
-        wl.setContentsMargins(0, 0, 0, 0)
-        wl.setSpacing(0)
-        left = QVBoxLayout()
+        work.setObjectName("work")
+        work.setAttribute(Qt.WA_StyledBackground, True)
+        work.setStyleSheet("QWidget#work { background: #eef0f4; }")
+        left = QVBoxLayout(work)
+        left.setContentsMargins(0, 0, 0, 0)
         left.setSpacing(0)
         self.view = QuestionView()
-        self.view.answered.connect(self._answer)
         self.settings = QSettings("GSATPractice", "GSATPractice")
         self.view.zoom = float(self.settings.value("zoom", 1.0))
         self.view.zoom_changed.connect(self._zoom_changed)
         left.addWidget(self.view, 1)
         nav = QHBoxLayout()
         nav.setContentsMargins(18, 8, 18, 12)
+        nav.setSpacing(8)
+        self.first_btn = QPushButton("◀◀ 맨 처음")
+        self.first_btn.clicked.connect(lambda: self._go(0))
         self.prev_btn = QPushButton("◀ 이전")
         self.prev_btn.clicked.connect(lambda: self._go(self.q_i - 1))
         self.next_btn = QPushButton("다음 ▶")
         self.next_btn.clicked.connect(lambda: self._go(self.q_i + 1))
-        nav.addWidget(self.prev_btn)
+        self.last_btn = QPushButton("맨 끝 ▶▶")
+        self.last_btn.clicked.connect(lambda: self._go(self._count() - 1))
         nav.addStretch()
-        nav.addWidget(self.next_btn)
+        for b in (self.first_btn, self.prev_btn, self.next_btn, self.last_btn):
+            b.setMinimumWidth(96)
+            nav.addWidget(b)
+        nav.addStretch()
         left.addLayout(nav)
-        wl.addLayout(left, 1)
+        self.stack.addWidget(work)
+
+        # 오른쪽 답안지: 위에서 아래까지 곧은 경계선으로 문제 영역과 나눈다. 답은 여기서만 고른다.
+        side = self.omr_side = QFrame()
+        side.setObjectName("omrSide")
+        side.setFixedWidth(290)
+        side.setStyleSheet("QFrame#omrSide { background: #fafbfc; border: none; border-left: 2px solid #9aa1ab; }"
+                           " QFrame#omrSide QLabel { background: transparent; }")
+        sl = QVBoxLayout(side)
+        sl.setContentsMargins(2, 0, 0, 0)
+        sl.setSpacing(0)
+        title = QLabel("답안지")
+        title.setStyleSheet("font-size: 16px; font-weight: bold; padding: 13px 16px 11px 16px;"
+                            " border-bottom: 1px solid #e3e6eb;")
+        sl.addWidget(title)
         self.omr = OmrPanel()
         self.omr.jump.connect(self._omr_jump)
         self.omr.mark.connect(self._omr_mark)
-        wl.addWidget(self.omr)
-        self.stack.addWidget(work)
+        sl.addWidget(self.omr, 1)
+        root.addWidget(side)
+        side.hide()
 
         self.tick = QTimer(self)
         self.tick.timeout.connect(self._on_tick)
@@ -231,7 +264,8 @@ class ExamPage(QWidget):
         self.question_clock = QElapsedTimer()
 
         self.zoom_label.setText(f"{round(self.view.zoom * 100)}%")
-        for key, fn in [(Qt.Key_Right, lambda: self._go(self.q_i + 1)), (Qt.Key_Left, lambda: self._go(self.q_i - 1))]:
+        for key, fn in [(Qt.Key_Right, lambda: self._go(self.q_i + 1)), (Qt.Key_Left, lambda: self._go(self.q_i - 1)),
+                        (Qt.Key_Home, lambda: self._go(0)), (Qt.Key_End, lambda: self._go(self._count() - 1))]:
             QShortcut(QKeySequence(key), self, fn, context=Qt.WidgetWithChildrenShortcut)
         for n in range(1, 10):
             QShortcut(QKeySequence(str(n)), self, lambda n=n: self._answer(n), context=Qt.WidgetWithChildrenShortcut)
@@ -273,6 +307,7 @@ class ExamPage(QWidget):
             self.mode = "full" if len(self.sections) == len(exam["sections"]) else "section"
         self.sec_i = 0
         self.quit_btn.setText("그만두기")
+        self.quit_btn.show()
         self.submit_btn.show()
         self._show_intro()
 
@@ -280,7 +315,8 @@ class ExamPage(QWidget):
         s = self.sections[self.sec_i]
         self.section_label.setText(f"{self.exam['name']}")
         self.count_label.setText(f"영역 {self.sec_i + 1} / {len(self.sections)}")
-        self.timer_label.setText("")
+        self.timer_label.setText(f"⏱ {fmt_time(s['minutes'] * 60)}" if s["minutes"] else "⏱ 제한 없음")
+        self.timer_label.setStyleSheet("font-size: 22px; font-weight: bold; background: transparent; color:#1d1d1f;")
         self.intro_title.setText(s["name"] + ("  ·  오답 다시 풀기" if self.mode == "retry" else ""))
         if not s["minutes"]:
             t = "시간 제한 없음 (걸린 시간만 측정)"
@@ -290,9 +326,10 @@ class ExamPage(QWidget):
             t = f"{s['minutes']}분"
         self.intro_info.setText(f"{len(s['questions'])}문항  ·  {t}")
         self.intro_tip.setText("숫자키 1~5: 답 선택   ·   ← / → : 이전 / 다음 문항\n" + (
-            "영역을 제출하거나 시간이 끝나면 이전 영역으로 돌아갈 수 없습니다." if self.timing == "strict" and s["minutes"]
+            "시간이 끝나면 자동 제출되고 바로 다음 영역이 시작됩니다. 이전 영역으로는 돌아갈 수 없습니다." if self.timing == "strict" and s["minutes"]
             else "영역을 제출하면 이전 영역으로 돌아갈 수 없습니다."))
         self.submit_btn.setEnabled(False)
+        self.omr_side.hide()
         self.stack.setCurrentIndex(0)
 
     def _begin_section(self):
@@ -306,8 +343,15 @@ class ExamPage(QWidget):
         self.submit_btn.setEnabled(True)
         self.submit_btn.setText("영역 제출" if self.sec_i + 1 < len(self.sections) else "최종 제출")
         self.stack.setCurrentIndex(1)
+        self.omr_side.show()
         self._render()
         self._on_tick()
+
+    def _notice(self, text: str, ms: int = 5000):
+        """헤더에 잠깐 띄우는 안내 (응시를 막지 않음)"""
+        self.notice_label.setText(text)
+        self.notice_label.show()
+        QTimer.singleShot(ms, self.notice_label.hide)
 
     def _section(self) -> dict:
         return self.sections[self.sec_i]
@@ -359,9 +403,18 @@ class ExamPage(QWidget):
         self.view.show_question(self.exam_path, s, q, self.q_i, len(self.questions), ans.get(str(q["number"])),
                                 note=note)
         self.omr.update_marks(self.questions, ans, self.q_i)
-        self.prev_btn.setEnabled(self.q_i > 0)
-        self.next_btn.setEnabled(self.q_i < len(self.questions) - 1)
+        self._update_nav()
         self.question_clock.start()
+
+    def _count(self) -> int:
+        return len(self.review_items) if self.review else len(self.questions)
+
+    def _update_nav(self):
+        at_start, at_end = self.q_i <= 0, self.q_i >= self._count() - 1
+        self.first_btn.setEnabled(not at_start)
+        self.prev_btn.setEnabled(not at_start)
+        self.next_btn.setEnabled(not at_end)
+        self.last_btn.setEnabled(not at_end)
 
     def _go(self, idx: int):
         if self.stack.currentIndex() != 1:
@@ -414,7 +467,10 @@ class ExamPage(QWidget):
         msg = f"{self._section()['name']}을(를) 제출할까요?"
         if blank:
             msg += f"\n아직 풀지 않은 문항이 {blank}개 있습니다."
-        if QMessageBox.question(self, "제출", msg) == QMessageBox.Yes:
+        sec = self.sec_i
+        # 확인 창이 떠 있는 동안 시간이 끝나 다음 영역으로 넘어갔으면, 그 영역을 제출하지 않는다
+        ok = QMessageBox.question(self, "제출", msg) == QMessageBox.Yes
+        if ok and self.sec_i == sec and self.tick.isActive():
             self._end_section()
 
     def _end_section(self, timeout: bool = False):
@@ -426,12 +482,15 @@ class ExamPage(QWidget):
         self.elapsed[s["key"]] = spent if over else min(self.limit, spent)
         if self.timing == "overtime" and self.limit and spent >= self.limit:
             self.in_time.setdefault(s["key"], dict(self.answers[s["key"]]))
-        if timeout:
-            QMessageBox.information(self, "시간 종료", f"{s['name']} 시간이 끝났습니다.")
         self.sec_i += 1
         if self.sec_i < len(self.sections):
             self._show_intro()
+            if timeout:  # 실전처럼: 시간이 끝나면 안내 화면 없이 바로 다음 영역 시작
+                self._begin_section()
+                self._notice(f"{s['name']} 시간 종료 → {self._section()['name']} 시작")
             return
+        if timeout:
+            QMessageBox.information(self, "시간 종료", f"{s['name']} 시간이 끝났습니다.")
         result = {
             "exam_id": self.exam["id"], "exam_name": self.exam["name"],
             "date": datetime.now().isoformat(timespec="seconds"), "mode": self.mode,
@@ -486,8 +545,10 @@ class ExamPage(QWidget):
         self.timer_label.setText("해설 보기")
         self.timer_label.setStyleSheet("font-size: 18px; font-weight: bold; background: transparent;")
         self.quit_btn.setText("결과로 돌아가기")
+        self.quit_btn.show()
         self.submit_btn.hide()
         self.stack.setCurrentIndex(1)
+        self.omr_side.show()
         self._render_review()
         return True
 
@@ -513,8 +574,7 @@ class ExamPage(QWidget):
                                 answers.get(str(q["number"])), show_answer=True,
                                 note=storage.fmt_retry(self.review_stats.get((s["key"], q["number"]))))
         self.omr.update_marks(s["questions"], answers, idx, show_answer=True, enabled=self._review_rows)
-        self.prev_btn.setEnabled(self.r_i > 0)
-        self.next_btn.setEnabled(self.r_i < len(self.review_items) - 1)
+        self._update_nav()
 
     # 해설 모드에서는 q_i 대신 r_i 를 쓴다
     @property

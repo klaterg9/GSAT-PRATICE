@@ -53,6 +53,12 @@ QCheckBox {{ spacing: 8px; }}
 QCheckBox::indicator {{ width: 18px; height: 18px; border: 2px solid #9aa0a6; border-radius: 4px; background: white; }}
 QCheckBox::indicator:hover {{ border-color: {ACCENT}; }}
 QCheckBox::indicator:checked {{ background: {ACCENT}; border-color: {ACCENT}; image: none; }}
+QRadioButton {{ spacing: 8px; }}
+QRadioButton::indicator {{ width: 16px; height: 16px; border: 2px solid #9aa0a6; border-radius: 10px; background: white; }}
+QRadioButton::indicator:hover {{ border-color: {ACCENT}; }}
+QRadioButton::indicator:checked {{ border-color: {ACCENT};
+    background: qradialgradient(cx:0.5, cy:0.5, radius:0.5, fx:0.5, fy:0.5,
+                                stop:0 {ACCENT}, stop:0.55 {ACCENT}, stop:0.65 white, stop:1 white); }}
 QLabel#muted {{ color: #6b6f76; }}
 QLabel#title {{ font-size: 24px; font-weight: 800; }}
 QFrame#card {{ background: #ffffff; border: 1px solid #e4e6eb; border-radius: 12px; }}
@@ -158,202 +164,57 @@ class ChoiceRow(ClickableFrame):
         self.setStyleSheet(f"ChoiceRow {{ background: {bg}; border-radius: 8px; }}")
 
 
-class QuestionView(QScrollArea):
-    """문항 하나를 스크린샷처럼 그린다: 'N번 / 전체', 발문, 자료 이미지, 선지."""
-    answered = Signal(int)
-    zoom_changed = Signal(float)
+PANE_STYLE = ("QFrame#paneCard { background:white; border:1px solid #cfd4dc; border-radius:10px; }"
+              " QFrame#paneCard QLabel { background: transparent; }")
+SINGLE_SCALE = BASE_SCALE * 1.15  # 보기 없는 문항은 화면을 혼자 쓰니 조금 더 크게
 
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.zoom = 1.0
+
+def _scale_into(pixmap: QPixmap, label: QLabel, avail: int, scale: float, dpr: float) -> int:
+    # 창 너비에 맞춰 크게 보여주되(반응형), 작은 문항이 지나치게 커지지 않도록 원본의 scale 배까지만
+    natural = int(pixmap.width() / ZOOM * scale)
+    width = max(50, min(avail, natural))
+    scaled = pixmap.scaledToWidth(int(width * dpr), Qt.SmoothTransformation)
+    scaled.setDevicePixelRatio(dpr)
+    label.setPixmap(scaled)
+    label.setFixedHeight(int(scaled.height() / dpr))
+    return int(scaled.width() / dpr)
+
+
+class _Pane(QScrollArea):
+    """보기/문제 창 하나 (세로 스크롤). 이미지는 창 너비에 맞춰 다시 그린다."""
+
+    def __init__(self, owner: "QuestionView"):
+        super().__init__()
+        self.owner = owner
         self.setWidgetResizable(True)
+        self.setFrameShape(QFrame.NoFrame)
         self.body = QWidget()
         self.lay = QVBoxLayout(self.body)
-        self.lay.setContentsMargins(28, 22, 28, 28)
+        self.lay.setContentsMargins(24, 18, 24, 24)
         self.lay.setSpacing(14)
         self.setWidget(self.body)
-        self._pixmap: QPixmap | None = None
-        self._image_label: QLabel | None = None
-        self._passage_pixmap: QPixmap | None = None  # 보기(공통 자료)
-        self._passage_label: QLabel | None = None
-        self._choice_wrap: QWidget | None = None
-        self._img_width = 0
-        self.rows: list[ChoiceRow | QPushButton] = []
+        self.images: list[tuple[QPixmap, QLabel, float]] = []
 
     def clear(self) -> None:
         while self.lay.count():
             w = self.lay.takeAt(0).widget()
             if w:
-                # 즉시 숨기고 삭제는 이벤트가 끝난 뒤에 (클릭 처리 중인 버튼을 바로 지우면 프로그램이 죽는다)
+                # 즉시 숨기고 삭제는 이벤트가 끝난 뒤에 (클릭 처리 중인 위젯을 바로 지우면 프로그램이 죽는다)
                 w.hide()
                 w.deleteLater()
-        self.rows = []
-        self._pixmap = None
-        self._image_label = None
-        self._passage_pixmap = None
-        self._passage_label = None
-        self._choice_wrap = None
-        self._img_width = 0
+        self.images = []
 
-    def _add_passage(self, exam_path: Path, section: dict, q: dict) -> None:
-        """이 문항이 쓰는 보기(공통 자료)를 문제 위에 상자로 보여준다"""
-        pid = q.get("passage")
-        psg = next((p for p in section.get("passages", []) if p.get("id") == pid), None) if pid else None
-        if psg is None:
-            return
-        pix = QPixmap(str(exam_path / (section.get("dir") or section["key"]) / psg["image"]))
-        if pix.isNull():
-            return
-        nums = sorted(x["number"] for x in section["questions"] if x.get("passage") == pid)
-        if len(nums) > 1 and nums == list(range(nums[0], nums[-1] + 1)):
-            scope = f"{nums[0]}~{nums[-1]}번 공통"
-        else:
-            scope = ", ".join(map(str, nums)) + "번 공통"
-        box = QFrame()
-        box.setObjectName("passageBox")
-        box.setStyleSheet("QFrame#passageBox { background:#f6f8fb; border:1px solid #d3dae6; border-radius:10px; }"
-                          " QFrame#passageBox QLabel { background: transparent; }")
-        bl = QVBoxLayout(box)
-        bl.setContentsMargins(14, 10, 14, 14)
-        bl.setSpacing(8)
-        cap = QLabel(f"<span style='font-weight:bold; color:#1b6e2f'>보기</span>"
-                     f"<span style='color:#6b6f76'>&nbsp;&nbsp;{scope}</span>")
-        bl.addWidget(cap)
-        self._passage_pixmap = pix
-        self._passage_label = QLabel()
-        self._passage_label.setAlignment(Qt.AlignLeft | Qt.AlignTop)
-        self._passage_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
-        bl.addWidget(self._passage_label)
-        self.lay.addWidget(box)
+    def add_image(self, pix: QPixmap, scale: float) -> None:
+        label = QLabel()
+        label.setAlignment(Qt.AlignLeft | Qt.AlignTop)
+        label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        self.lay.addWidget(label)
+        self.images.append((pix, label, scale))
 
-    def show_question(self, exam_path: Path, section: dict, q: dict, index: int, total: int,
-                      selected: int | None = None, show_answer: bool = False, note: str = "") -> None:
-        self._last = (exam_path, section, q, index, total, selected, show_answer, note)
-        self.clear()
-        z = self.zoom
-        head = QLabel(f"<span style='font-size:26px; font-weight:800'>{q['number']}번</span>"
-                      f"<span style='font-size:15px; color:#555'>&nbsp;/ {total}</span>"
-                      f"<span style='font-size:13px; color:#999'>&nbsp;&nbsp;{section['name']} · {index + 1}번째</span>"
-                      + (f"&nbsp;&nbsp;<span style='font-size:13px; color:#a15c00; background:#fdf1e0'>"
-                         f"&nbsp;{note}&nbsp;</span>" if note else ""))
-        self.lay.addWidget(head)
-        self._add_passage(exam_path, section, q)
-
-        if q.get("stem"):
-            stem = QLabel(q["stem"])
-            stem.setWordWrap(True)
-            stem.setStyleSheet(f"font-size: {round(17 * z)}px; font-weight: bold;")
-            stem.setTextInteractionFlags(Qt.TextSelectableByMouse)
-            self.lay.addWidget(stem)
-
-        text_mode = q.get("choice_mode") == "text" and q.get("choices")
-        img_name = q.get("image") if text_mode else (q.get("image_full") or q.get("image"))
-        if img_name:
-            pix = QPixmap(str(exam_path / (section.get("dir") or section["key"]) / img_name))
-            if not pix.isNull():
-                self._pixmap = pix
-                self._image_label = QLabel()
-                self._image_label.setAlignment(Qt.AlignLeft | Qt.AlignTop)
-                self._image_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
-                self.lay.addWidget(self._image_label)
-                self._fit_image()
-
-        answer = q.get("answer")
-        n = q.get("num_choices") or 5
-
-        def state_for(i: int) -> str:
-            if show_answer and answer is not None:
-                if i == answer:
-                    return "correct"
-                if i == selected:
-                    return "wrong"
-                return "normal"
-            return "selected" if i == selected else "normal"
-
-        if text_mode:
-            box = QVBoxLayout()
-            box.setSpacing(4)
-            for i, text in enumerate(q["choices"], start=1):
-                row = ChoiceRow(i, text, round(15 * z))
-                row.set_state(state_for(i))
-                row.clicked.connect(lambda i=i: self.answered.emit(i))
-                box.addWidget(row)
-                self.rows.append(row)
-            wrap = QWidget()
-            wrap.setLayout(box)
-            self.lay.addWidget(wrap)
-        else:
-            # 선지 버튼을 문제 이미지 폭에 맞춰 양 끝까지 같은 간격으로 펼친다
-            line = QHBoxLayout()
-            line.setContentsMargins(8, 4, 8, 4)
-            line.setSpacing(0)
-            for i in range(1, n + 1):
-                if i > 1:
-                    line.addStretch(1)
-                btn = QPushButton(circled(i))
-                btn.setFixedSize(round(64 * max(1.0, z)), round(44 * max(1.0, z)))
-                btn.setCursor(Qt.PointingHandCursor)
-                st = state_for(i)
-                color = {"normal": None, "selected": ACCENT, "correct": OK, "wrong": BAD}[st]
-                btn.setStyleSheet(f"font-size: {round(20 * max(1.0, z))}px;" + (f"background:{color}; color:white; border:none;" if color else ""))
-                btn.clicked.connect(lambda _=False, i=i: self.answered.emit(i))
-                line.addWidget(btn)
-                self.rows.append(btn)
-            wrap = QWidget()
-            wrap.setLayout(line)
-            self._choice_wrap = wrap
-            if self._image_label is not None and self._img_width:
-                wrap.setFixedWidth(self._img_width)
-            self.lay.addWidget(wrap)
-
-        if show_answer:
-            mine = circled(selected) if selected else "미응답"
-            key = circled(answer) if answer else "정답 없음"
-            ok = selected is not None and selected == answer
-            info = QLabel(f"내 답: <b>{mine}</b> &nbsp;&nbsp; 정답: <b style='color:{OK}'>{key}</b>"
-                          + ("" if answer is None else f" &nbsp;&nbsp; <b style='color:{OK if ok else BAD}'>{'정답' if ok else '오답'}</b>"))
-            info.setStyleSheet("font-size: 15px; padding-top: 6px;")
-            self.lay.addWidget(info)
-        self.lay.addStretch()
-        self._fit_image()  # 보기 이미지까지 크기 맞춤
-        self.verticalScrollBar().setValue(0)
-
-    def set_zoom(self, z: float) -> None:
-        self.zoom = round(max(0.6, min(2.5, z)), 2)
-        if getattr(self, "_last", None):
-            pos = self.verticalScrollBar().value()
-            self.show_question(*self._last)  # 글자 크기까지 다시 맞춘다
-            self.verticalScrollBar().setValue(pos)
-        self.zoom_changed.emit(self.zoom)
-
-    def wheelEvent(self, event):  # noqa: N802
-        if event.modifiers() & Qt.ControlModifier:  # Ctrl+휠: 문제 확대/축소
-            self.set_zoom(self.zoom + (0.1 if event.angleDelta().y() > 0 else -0.1))
-            return
-        super().wheelEvent(event)
-
-    def _scale_into(self, pixmap: QPixmap, label: QLabel, avail: int) -> int:
-        # 창 너비에 맞춰 크게 보여주되(반응형), 작은 문항이 지나치게 커지지 않도록 원본의 BASE_SCALE 배까지만
-        natural = int(pixmap.width() / ZOOM * BASE_SCALE * self.zoom)
-        width = max(50, min(avail, natural))
-        dpr = self.devicePixelRatioF()
-        scaled = pixmap.scaledToWidth(int(width * dpr), Qt.SmoothTransformation)
-        scaled.setDevicePixelRatio(dpr)
-        label.setPixmap(scaled)
-        label.setFixedHeight(int(scaled.height() / dpr))
-        return int(scaled.width() / dpr)
-
-    def _fit_image(self) -> None:
-        avail = max(200, self.viewport().width() - 60)
-        if self._passage_pixmap and self._passage_label:
-            self._scale_into(self._passage_pixmap, self._passage_label, avail - 30)  # 상자 안쪽 여백만큼 좁게
-        if self._pixmap and self._image_label:
-            self._img_width = self._scale_into(self._pixmap, self._image_label, avail)
-            if self._choice_wrap is not None:
-                self._choice_wrap.setFixedWidth(self._img_width)
-        self._sync_size()  # 높이가 바뀐 즉시 아래 선지들을 다시 배치 (겹쳐 보이지 않게)
-
-    def _sync_size(self) -> None:
+    def fit(self) -> None:
+        avail = max(150, self.viewport().width() - 50)
+        for pix, label, scale in self.images:
+            _scale_into(pix, label, avail, scale * self.owner.zoom, self.devicePixelRatioF())
         # 새로 넣은 위젯은 Qt 가 다음 이벤트 때 표시해서, 그 전에는 높이가 0으로 계산돼 겹쳐 그려진다 -> 바로 표시하고 맞춘다
         for i in range(self.lay.count()):
             w = self.lay.itemAt(i).widget()
@@ -363,6 +224,138 @@ class QuestionView(QScrollArea):
         h = max(self.viewport().height(), self.body.minimumSizeHint().height())
         self.body.resize(self.viewport().width(), h)
 
+    def wheelEvent(self, event):  # noqa: N802
+        if event.modifiers() & Qt.ControlModifier:  # Ctrl+휠: 문제 확대/축소
+            self.owner.set_zoom(self.owner.zoom + (0.1 if event.angleDelta().y() > 0 else -0.1))
+            return
+        super().wheelEvent(event)
+
     def resizeEvent(self, event):  # noqa: N802
         super().resizeEvent(event)
-        self._fit_image()
+        self.fit()
+
+
+class QuestionView(QWidget):
+    """문항 화면. 보기(공통 자료)가 있으면 [보기 | 문제] 두 창, 없으면 문제 한 창.
+    선지는 보여주기만 하고, 답 고르기는 오른쪽 답안지에서만 한다."""
+    zoom_changed = Signal(float)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.zoom = 1.0
+        self._passage_key = None
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(16, 14, 16, 4)
+        lay.setSpacing(14)
+        self.passage_card, self.passage = self._card(with_caption=True)
+        self.main_card, self.main = self._card()
+        lay.addWidget(self.passage_card, 1)
+        lay.addWidget(self.main_card, 1)
+        self.passage_card.hide()
+
+    def _card(self, with_caption: bool = False):
+        card = QFrame()
+        card.setObjectName("paneCard")
+        card.setStyleSheet(PANE_STYLE)
+        cl = QVBoxLayout(card)
+        cl.setContentsMargins(3, 3, 3, 3)
+        cl.setSpacing(0)
+        if with_caption:
+            self.passage_cap = QLabel()
+            self.passage_cap.setStyleSheet("padding: 9px 18px; border-bottom: 1px solid #e3e6eb; font-size: 15px;")
+            cl.addWidget(self.passage_cap)
+        pane = _Pane(self)
+        cl.addWidget(pane, 1)
+        return card, pane
+
+    def _set_passage(self, exam_path: Path, section: dict, q: dict) -> None:
+        """이 문항이 쓰는 보기를 왼쪽 창에 띄운다. 같은 보기를 이어서 보면 스크롤 위치를 그대로 둔다."""
+        pid = q.get("passage")
+        psg = next((p for p in section.get("passages", []) if p.get("id") == pid), None) if pid else None
+        key = (str(exam_path), section["key"], pid, self.zoom) if psg else None
+        if key == self._passage_key:
+            return
+        self._passage_key = None
+        self.passage.clear()
+        pix = QPixmap(str(exam_path / (section.get("dir") or section["key"]) / psg["image"])) if psg else None
+        if pix is None or pix.isNull():
+            self.passage_card.hide()
+            return
+        nums = sorted(x["number"] for x in section["questions"] if x.get("passage") == pid)
+        if len(nums) > 1 and nums == list(range(nums[0], nums[-1] + 1)):
+            scope = f"{nums[0]}~{nums[-1]}번 공통"
+        else:
+            scope = ", ".join(map(str, nums)) + "번 공통"
+        self.passage_cap.setText(f"<span style='font-weight:bold; color:#1b6e2f'>보기</span>"
+                                 f"<span style='color:#6b6f76'>&nbsp;&nbsp;{scope}</span>")
+        self.passage.add_image(pix, BASE_SCALE)
+        self.passage.lay.addStretch()
+        self.passage_card.show()
+        self.passage.fit()
+        self.passage.verticalScrollBar().setValue(0)
+        self._passage_key = key
+
+    def show_question(self, exam_path: Path, section: dict, q: dict, index: int, total: int,
+                      selected: int | None = None, show_answer: bool = False, note: str = "") -> None:
+        self._last = (exam_path, section, q, index, total, selected, show_answer, note)
+        self._set_passage(exam_path, section, q)
+        two = self._passage_key is not None
+        m = self.main
+        m.clear()
+        z = self.zoom
+        head = QLabel(f"<span style='font-size:28px; font-weight:800'>{q['number']}번</span>"
+                      f"<span style='font-size:16px; color:#555'>&nbsp;/ {total}</span>"
+                      f"<span style='font-size:13px; color:#999'>&nbsp;&nbsp;{section['name']} · {index + 1}번째</span>"
+                      + (f"&nbsp;&nbsp;<span style='font-size:13px; color:#a15c00; background:#fdf1e0'>"
+                         f"&nbsp;{note}&nbsp;</span>" if note else ""))
+        m.lay.addWidget(head)
+
+        if q.get("stem"):
+            stem = QLabel(q["stem"])
+            stem.setWordWrap(True)
+            stem.setStyleSheet(f"font-size: {round(18 * z)}px; font-weight: bold;")
+            stem.setTextInteractionFlags(Qt.TextSelectableByMouse)
+            m.lay.addWidget(stem)
+
+        text_mode = q.get("choice_mode") == "text" and q.get("choices")
+        img_name = q.get("image") if text_mode else (q.get("image_full") or q.get("image"))
+        if img_name:
+            pix = QPixmap(str(exam_path / (section.get("dir") or section["key"]) / img_name))
+            if not pix.isNull():
+                m.add_image(pix, BASE_SCALE if two else SINGLE_SCALE)
+
+        answer = q.get("answer")
+        if text_mode:  # 글로 입력한 선지는 보여주기만 (고르기는 오른쪽 답안지에서)
+            box = QVBoxLayout()
+            box.setSpacing(4)
+            for i, text in enumerate(q["choices"], start=1):
+                row = ChoiceRow(i, text, round(16 * z))
+                row.setCursor(Qt.ArrowCursor)
+                if show_answer and answer is not None:
+                    row.set_state("correct" if i == answer else "wrong" if i == selected else "normal")
+                else:
+                    row.set_state("selected" if i == selected else "normal")
+                box.addWidget(row)
+            wrap = QWidget()
+            wrap.setLayout(box)
+            m.lay.addWidget(wrap)
+
+        if show_answer:
+            mine = circled(selected) if selected else "미응답"
+            key = circled(answer) if answer else "정답 없음"
+            ok = selected is not None and selected == answer
+            info = QLabel(f"내 답: <b>{mine}</b> &nbsp;&nbsp; 정답: <b style='color:{OK}'>{key}</b>"
+                          + ("" if answer is None else f" &nbsp;&nbsp; <b style='color:{OK if ok else BAD}'>{'정답' if ok else '오답'}</b>"))
+            info.setStyleSheet("font-size: 16px; padding-top: 6px;")
+            m.lay.addWidget(info)
+        m.lay.addStretch()
+        m.fit()
+        m.verticalScrollBar().setValue(0)
+
+    def set_zoom(self, z: float) -> None:
+        self.zoom = round(max(0.6, min(2.5, z)), 2)
+        if getattr(self, "_last", None):
+            pos = self.main.verticalScrollBar().value()
+            self.show_question(*self._last)  # 글자 크기까지 다시 맞춘다 (보기도 zoom 이 바뀌어 다시 그림)
+            self.main.verticalScrollBar().setValue(pos)
+        self.zoom_changed.emit(self.zoom)

@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QDialog, QFrame, QHBoxLa
                                QRadioButton, QVBoxLayout)
 
 TIMINGS = [
-    ("strict", "실전처럼: 시간이 끝나면 자동 제출"),
+    ("strict", "실전처럼: 시간이 끝나면 자동 제출 후 바로 다음 영역 시작"),
     ("overtime", "시간이 지나도 계속 풀기  (초과 시간과 시간 안에 맞힌 수를 따로 기록)"),
     ("none", "시간 제한 없음  (걸린 시간만 측정)"),
 ]
