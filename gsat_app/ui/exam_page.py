@@ -153,25 +153,6 @@ class ExamPage(QWidget):
         self.notice_label.hide()
         bl.addWidget(self.notice_label)
         bl.addStretch()
-        # 문제 크기 조절 (Ctrl+휠로도 가능, 다음 실행에도 유지)
-        self.zoom_label = QLabel()
-        self.zoom_label.setStyleSheet("background: transparent; color:#555;")
-        self.zoom_label.setFixedWidth(46)
-        self.zoom_label.setAlignment(Qt.AlignCenter)
-        for text, d in (("−", -0.1), ("+", 0.1)):
-            b = QPushButton(text)
-            b.setFixedSize(32, 30)
-            b.setStyleSheet("padding:0; font-size:16px;")
-            b.setToolTip("문제 크기 (Ctrl+휠)")
-            b.clicked.connect(lambda _=False, d=d: self.view.set_zoom(self.view.zoom + d))
-            if d < 0:
-                zl = QLabel("문제 크기")
-                zl.setStyleSheet("color:#6b6f76;")
-                bl.addWidget(zl)
-                bl.addWidget(b)
-                bl.addWidget(self.zoom_label)
-            else:
-                bl.addWidget(b)
         bl.addSpacing(16)
         bl.addWidget(self.quit_btn)
         bl.addWidget(self.submit_btn)
@@ -216,7 +197,8 @@ class ExamPage(QWidget):
         left.setSpacing(0)
         self.view = QuestionView()
         self.settings = QSettings("GSATPractice", "GSATPractice")
-        self.view.zoom = float(self.settings.value("zoom", 1.0))
+        old = float(self.settings.value("zoom", 1.0))  # 예전(창 구분 없던) 배율을 처음 값으로
+        self.view.set_zooms(float(self.settings.value("zoom_passage", old)), float(self.settings.value("zoom_main", old)))
         self.view.zoom_changed.connect(self._zoom_changed)
         left.addWidget(self.view, 1)
         nav = QHBoxLayout()
@@ -263,16 +245,14 @@ class ExamPage(QWidget):
         self.section_clock = QElapsedTimer()
         self.question_clock = QElapsedTimer()
 
-        self.zoom_label.setText(f"{round(self.view.zoom * 100)}%")
         for key, fn in [(Qt.Key_Right, lambda: self._go(self.q_i + 1)), (Qt.Key_Left, lambda: self._go(self.q_i - 1)),
                         (Qt.Key_Home, lambda: self._go(0)), (Qt.Key_End, lambda: self._go(self._count() - 1))]:
             QShortcut(QKeySequence(key), self, fn, context=Qt.WidgetWithChildrenShortcut)
         for n in range(1, 10):
             QShortcut(QKeySequence(str(n)), self, lambda n=n: self._answer(n), context=Qt.WidgetWithChildrenShortcut)
 
-    def _zoom_changed(self, z: float):
-        self.zoom_label.setText(f"{round(z * 100)}%")
-        self.settings.setValue("zoom", z)
+    def _zoom_changed(self, which: str, z: float):
+        self.settings.setValue(f"zoom_{which}", z)  # 보기 창 / 문제 창 배율을 따로 기억
 
     # ------------------------------------------------------------ 응시
     def start_exam(self, exam: dict, section_keys: list[str], only: dict[str, list[int]] | None = None,
